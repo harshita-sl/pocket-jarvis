@@ -126,3 +126,156 @@ def test_tool_declarations_and_unknown_execute_tool():
 
     res = tools.execute_tool("non_existent_tool_xyz", {})
     assert res["ok"] is False
+
+
+def test_blocked_file_patterns_cover_secret_families() -> None:
+    assert {
+        ".env",
+        ".env.*",
+        "*id_rsa*",
+        "*id_ed25519*",
+        "*.pem",
+        "*.key",
+        "*credentials*.json",
+        "*token*.json",
+    } <= set(tools.BLOCKED_FILE_PATTERNS)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        ".ENV",
+        ".Env.Local",
+        "id_rsa",
+        "backup_id_ed25519",
+        "cert.PEM",
+        "private.KEY",
+        "my_credentials_backup.json",
+        "google_token_backup.json",
+    ],
+)
+def test_read_file_snippet_blocks_secret_variants(tmp_path, filename: str) -> None:
+    secret = tmp_path / "nested" / filename
+    secret.parent.mkdir()
+    secret.write_text("SECRET_SENTINEL", encoding="utf-8")
+
+    result = tools.read_file_snippet(str(secret))
+
+    assert result["ok"] is False
+    assert "content" not in result
+    assert "SECRET_SENTINEL" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["environment.txt", "token_notes.txt", "credentials.md", "keynote.txt", "monkey.txt"],
+)
+def test_read_file_snippet_allows_similar_non_secret_names(tmp_path, filename: str) -> None:
+    path = tmp_path / filename
+    path.write_text("visible", encoding="utf-8")
+
+    result = tools.read_file_snippet(str(path))
+
+    assert result["ok"] is True
+    assert result["content"] == "visible"
+    assert result["total_lines"] == 1
+
+
+@pytest.mark.parametrize(
+    ("max_lines", "expected"),
+    [(-10, 1), (0, 1), (1, 1), (5, 5), (60, 60), (120, 120), (999, 120)],
+)
+def test_read_file_snippet_clamps_line_bounds(tmp_path, max_lines: int, expected: int) -> None:
+    path = tmp_path / "notes.txt"
+    lines = [f"line-{index}" for index in range(150)]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+    result = tools.read_file_snippet(str(path), max_lines=max_lines)
+
+    assert result["ok"] is True
+    assert result["total_lines"] == 150
+    assert result["content"] == "\n".join(lines[:expected])
+    assert len(result["content"].splitlines()) == expected
+
+
+def test_read_file_snippet_default_bound_and_unicode(tmp_path) -> None:
+    path = tmp_path / "unicode.txt"
+    lines = ["xin chào"] + [f"line-{index}" for index in range(99)]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+    result = tools.read_file_snippet(str(path))
+
+    assert result["ok"] is True
+    assert result["content"].splitlines()[0] == "xin chào"
+    assert len(result["content"].splitlines()) == 60
+
+
+def test_read_file_snippet_empty_missing_and_directory(tmp_path) -> None:
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
+    directory = tmp_path / "folder.txt"
+    directory.mkdir()
+
+    assert tools.read_file_snippet(str(empty)) == {
+        "ok": True,
+        "path": str(empty),
+        "total_lines": 0,
+        "content": "",
+    }
+    for path in (tmp_path / "missing.txt", directory):
+        result = tools.read_file_snippet(str(path))
+        assert result["ok"] is False
+        assert "content" not in result
+
+
+def test_search_files_excludes_skip_dirs_and_blocked_files(tmp_path) -> None:
+    visible = [tmp_path / "report.txt", tmp_path / "sub" / "Report.md"]
+    hidden = [
+        tmp_path / ".git" / "report.txt",
+        tmp_path / ".venv" / "report.txt",
+        tmp_path / "node_modules" / "report.txt",
+        tmp_path / "__pycache__" / "report.txt",
+        tmp_path / "report_token.json",
+        tmp_path / "report.pem",
+        tmp_path / ".env.report",
+        tmp_path / "credentials_report.json",
+        tmp_path / "report_dir" / "other.txt",
+    ]
+    for path in visible + hidden:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+    result = tools.search_files("REPORT", directory=str(tmp_path))
+
+    assert result["ok"] is True
+    assert result["truncated"] is False
+    assert set(result["matches"]) == {str(path) for path in visible}
+
+
+def test_search_files_never_lists_secret_names(tmp_path) -> None:
+    for name in (".env", ".env.local", "google_token.json", "id_rsa", "cert.pem"):
+        (tmp_path / name).write_text("SECRET", encoding="utf-8")
+    (tmp_path / "token_notes.txt").write_text("visible", encoding="utf-8")
+
+    token_result = tools.search_files("token", directory=str(tmp_path))
+    env_result = tools.search_files(".env", directory=str(tmp_path))
+
+    assert token_result["matches"] == [str(tmp_path / "token_notes.txt")]
+    assert env_result["matches"] == []
+
+
+def test_search_files_truncation_and_missing_directory(tmp_path) -> None:
+    for index in range(5):
+        (tmp_path / f"match-{index}.txt").write_text("x", encoding="utf-8")
+
+    limited = tools.search_files("match", directory=str(tmp_path), max_results=2)
+    complete = tools.search_files("match", directory=str(tmp_path), max_results=10)
+    missing = tools.search_files("match", directory=str(tmp_path / "missing"))
+
+    assert limited["ok"] is True
+    assert limited["truncated"] is True
+    assert len(limited["matches"]) == 2
+    assert complete["truncated"] is False
+    assert len(complete["matches"]) == 5
+    assert missing["ok"] is False
+    assert "matches" not in missing

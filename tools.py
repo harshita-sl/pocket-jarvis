@@ -318,7 +318,7 @@ def search_files(query: str, directory: str = JARVIS_WORKSPACE, max_results: int
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
         for fname in filenames:
-            if q in fname.lower():
+            if q in fname.lower() and not _is_secret_path(Path(dirpath) / fname):
                 matches.append(str(Path(dirpath) / fname))
                 if len(matches) >= max_results:
                     return {"ok": True, "matches": matches, "truncated": True}
