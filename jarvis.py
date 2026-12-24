@@ -40,6 +40,8 @@ from config import (
     JARVIS_VOICE_FX,
     JARVIS_WORKSPACE,
     OUTPUT_SAMPLE_RATE,
+    check_config,
+    get_version,
     resolve_persona,
 )
 from gmail_tool import setup_gmail_oauth
@@ -781,11 +783,24 @@ def main() -> None:
     parser.add_argument("--voice", help="Nombre de voz (Charon, Fenrir, Orus, Puck, Aoede, Kore, Zephyr)")
     parser.add_argument("--fx", choices=["jarvis", "jarvis-heavy", "subtle", "off"], help="Efecto de voz: jarvis (holográfico), jarvis-heavy (intercom Stark), subtle u off")
     parser.add_argument("--audio-mode", choices=["speakers", "headphones"], help="Modo parlantes (sin auris, cero eco) o auriculares (full-duplex)")
+    parser.add_argument("--version", action="version", version=f"pocket-jarvis {get_version()}", help="Muestra la versión y sale")
+    parser.add_argument("--check-config", action="store_true", help="Valida la configuración activa sin iniciar la sesión de voz")
     parser.add_argument("--list-voices", action="store_true", help="Muestra todos los presets y voces disponibles")
     parser.add_argument("--setup", action="store_true", help="Selector interactivo para guardar voz y preset en .env")
     parser.add_argument("--setup-google", "--setup-gmail", dest="setup_google", nargs="?", const="personal", metavar="CUENTA", help="Conecta una cuenta de Gmail y Google Calendar (ej. --setup-google personal o --setup-google trabajo)")
     parser.add_argument("--save-log", nargs="?", const="__default__", metavar="RUTA", help="Guarda la transcripción y llamadas de herramientas en Markdown (por defecto data/logs/session-YYYY-MM-DD-HHMM.md)")
     args = parser.parse_args()
+
+    if args.check_config:
+        ok, lines = check_config(
+            preset_id=args.preset,
+            voice=args.voice,
+            fx_mode=args.fx,
+            audio_mode=args.audio_mode,
+        )
+        for line in lines:
+            print(line)
+        raise SystemExit(0 if ok else 1)
 
     if args.list_voices:
         print_voices_and_presets()

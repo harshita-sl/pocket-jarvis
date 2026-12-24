@@ -1,9 +1,10 @@
 import os
 from pathlib import Path
+import tomllib
 from dotenv import load_dotenv
 
 from memory import format_memory_for_prompt
-from presets import PRESETS
+from presets import AVAILABLE_VOICES, PRESETS
 
 ENV_PATH = Path(__file__).parent / ".env"
 load_dotenv(ENV_PATH)
@@ -44,3 +45,47 @@ def resolve_persona(preset_id: str | None = None, voice_override: str | None = N
         instruction = f"{instruction}\n{mem_block}"
 
     return preset.id, voice, instruction
+
+
+FX_MODES = ("jarvis", "jarvis-heavy", "subtle", "off")
+AUDIO_MODES = ("speakers", "headphones")
+
+
+def get_version() -> str:
+    pyproject = Path(__file__).parent / "pyproject.toml"
+    try:
+        with pyproject.open("rb") as file:
+            return str(tomllib.load(file)["project"]["version"])
+    except Exception:
+        return "unknown"
+
+
+def check_config(
+    preset_id: str | None = None,
+    voice: str | None = None,
+    fx_mode: str | None = None,
+    audio_mode: str | None = None,
+    api_key: str | None = None,
+) -> tuple[bool, list[str]]:
+    preset = (preset_id or JARVIS_PRESET or "jarvis").strip()
+    fx = (fx_mode or JARVIS_VOICE_FX or "jarvis").strip().lower()
+    audio = (audio_mode or JARVIS_AUDIO_MODE or "speakers").strip().lower()
+    key = (GEMINI_API_KEY if api_key is None else api_key).strip()
+    voice_name = (voice or JARVIS_VOICE or "").strip()
+    if not voice_name and preset in PRESETS:
+        voice_name = PRESETS[preset].default_voice
+    voice_names = {name for name, _ in AVAILABLE_VOICES}
+    for name in voice_names:
+        if voice_name.lower() == name.lower():
+            voice_name = name
+    if key.lower() in ("tu_api_key", "your_api_key", "changeme"):
+        key = ""
+    checks = [
+        ("preset", preset, preset in PRESETS),
+        ("voice", voice_name or "(none)", voice_name in voice_names),
+        ("fx", fx, fx in FX_MODES),
+        ("audio", audio, audio in AUDIO_MODES),
+        ("GEMINI_API_KEY", "set (hidden)" if key else "missing", bool(key)),
+    ]
+    lines = [f"{name}: {value} ({'ok' if ok else 'invalid'})" for name, value, ok in checks]
+    return all(ok for _, _, ok in checks), lines
