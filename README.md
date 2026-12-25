@@ -11,7 +11,7 @@
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0ea5e9.svg)](#quick-start)
 [![Website](https://img.shields.io/badge/Landing-monchox.dev-22c55e.svg)](https://monchox.dev/pocket-jarvis/)
 
-[Quick Start](#quick-start-under-2-minutes) · [27 Tools](#27-built-in-tools--powers) · [Voice & FX](#configurable-jarvis-voice--presets) · [Gmail & Calendar](#optional-multi-account-gmail--google-calendar) · [Contributing](#contributing) · [Landing Page](https://monchox.dev/pocket-jarvis/)
+[Quick Start](#quick-start-under-2-minutes) · [Architecture](#architecture) · [27 Tools](#27-built-in-tools--powers) · [Voice & FX](#configurable-jarvis-voice--presets) · [Gmail & Calendar](#optional-multi-account-gmail--google-calendar) · [Contributing](#contributing) · [Landing Page](https://monchox.dev/pocket-jarvis/)
 
 </div>
 
@@ -28,6 +28,47 @@ Most open-source J.A.R.V.I.S. clones require heavy local LLMs (8–32 GB RAM + G
 - **Adaptive Hybrid VAD (~90% quota saver)** — dynamically tracks ambient noise/music floor, sends **0 bytes** in silence, preserves a 512 ms pre-roll so first syllables never clip, and cleanly closes turns automatically.
 - **Zero-clutter YouTube & YouTube Music** — plays songs or full playlists directly in YouTube or YouTube Music, remembers your active service, and **reuses the open tab in place** instead of spawning duplicate windows.
 - **Auditable & safe by design** — read-only diagnostics (`git`, `gh`, `ipconfig`, `Get-NetIPConfiguration`, `ping`, etc.) run automatically with command-chaining protection; destructive commands are hard-blocked; anything modifying your system requires `[s/N]` confirmation in console; `.env` / secrets are blocked from being read aloud.
+
+---
+
+## Architecture
+
+Pocket Jarvis runs a **lightweight local client (~80 MB RAM)** without loading any local LLM, STT, or TTS models—offloading inference to the **Gemini Live API** over a single WebSocket:
+
+```mermaid
+flowchart TD
+    Note(["Lightweight Local Client (~80 MB RAM)<br>Cloud-side Gemini inference · No local LLM or GPU"])
+
+    Mic(["Microphone"]) --> VAD["Adaptive Hybrid VAD<br>512 ms pre-roll · Silence suppression"]
+    VAD -->|"Audio chunks (0 B in silence)"| LiveAPI["Gemini Live API<br>WebSocket"]
+
+    LiveAPI -->|"Tool calls"| Router(["Tool Call Router"])
+    Router --> T1["Local Read-Only Tools<br>Files, Git, Web, Screen"]
+    Router --> T2["Mutating Shell<br>[s/N] Confirmation"]
+    Router --> T3["Gmail & Calendar<br>Multi-Account OAuth"]
+    Router --> T4["Persistent Memory<br>Local JSON"]
+
+    T1 -->|"Results"| LiveAPI
+    T2 -->|"Results"| LiveAPI
+    T3 -->|"Results"| LiveAPI
+    T4 -->|"Results"| LiveAPI
+
+    LiveAPI -->|"Audio response"| FX["VoiceFXProcessor<br>Holographic DSP"]
+    FX --> Gate["Speaker Echo Gate<br>+240 ms tail"]
+    Space(["Space Key"]) -->|"Interrupt playback"| Gate
+    Gate --> Speakers(["Speakers"])
+    Gate -.->|"Mute mic while speaking"| VAD
+
+    classDef audio fill:#0f291e,stroke:#3fb950,stroke-width:1.5px,color:#e6edf3
+    classDef core fill:#10223d,stroke:#58a6ff,stroke-width:1.5px,color:#e6edf3
+    classDef tool fill:#1e1836,stroke:#a371f7,stroke-width:1.5px,color:#e6edf3
+    classDef note fill:#0c2d48,stroke:#388bfd,stroke-width:1.5px,color:#e6edf3
+
+    class Mic,FX,Gate,Space,Speakers audio
+    class VAD,LiveAPI,Router core
+    class T1,T2,T3,T4 tool
+    class Note note
+```
 
 ---
 
